@@ -18,5 +18,11 @@ otelcol.receiver.otlp "app" {
   }
 }
 otelcol.exporter.otlp "collector" {
-  client { endpoint = "otel-collector:4317"; tls { insecure = true } }
+  client {
+    endpoint = "otel-collector:4317"
+    tls {
+      insecure = true
+    }
+  }
 }
+

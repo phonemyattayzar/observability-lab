@@ -10,7 +10,8 @@ processors:
     timeout: 5s
 exporters:
   clickhouse:
-    endpoint: tcp://clickhouse:9000?database=observability
+    endpoint: tcp://clickhouse:9000
+    database: observability
     username: lab
     password: lab
     ttl: 72h
@@ -27,3 +28,4 @@ service:
       receivers: [otlp]
       processors: [batch]
       exporters: [clickhouse]
+
