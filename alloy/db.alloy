@@ -1,0 +1,10 @@
+﻿// Collect PostgreSQL exporter metrics and send them to Prometheus.
+prometheus.scrape "postgres_exporter" {
+  targets = [{ __address__ = "postgres-exporter:9187" }]
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}
