@@ -1,37 +1,69 @@
 ﻿# Docker Observability Lab
 
-This project follows `docker_observability_lab_guide_english.md`: app + PostgreSQL, two Alloy agents, Prometheus, OpenTelemetry Collector Contrib, ClickHouse, and Grafana (eight core services, plus the PostgreSQL metrics exporter required for DB metrics).
+Five sample applications send metrics, logs, and traces to one Grafana Alloy agent. Alloy remote-writes metrics to Prometheus and forwards OTLP logs and traces to the OpenTelemetry Collector, which stores them in ClickHouse. cAdvisor container metrics and PostgreSQL exporter metrics take the same Alloy path into Prometheus. Grafana reads Prometheus and ClickHouse.
 
-## Start in guide stages
+```text
+ app-a   app-b   app-c   app-d   app-e
+    \       \      |      /       /
+     \       \     |     /       /
+      +------------+------------+
+                   |
+                   v
+              Alloy Agent  <---- cAdvisor
+                   |        <---- postgres-exporter
+          +--------+--------+
+          |                 |
+          v                 v
+     Prometheus      OTel Collector
+          |                 |
+          |                 v
+          |            ClickHouse
+          v
+       Grafana
+```
 
-Requires Docker Desktop with Compose and about 8 GB RAM recommended.
+| Signal | Path |
+| --- | --- |
+| Custom metrics | App `/metrics` → Alloy scrape → Prometheus remote write |
+| Container metrics | cAdvisor → Alloy scrape → Prometheus remote write |
+| Database metrics | postgres-exporter → Alloy scrape → Prometheus remote write |
+| Logs | App OTLP → Alloy → OTel Collector → ClickHouse `otel_logs` |
+| Traces | App OTLP → Alloy → OTel Collector → ClickHouse `otel_traces` |
 
-1. Start core storage and UI: `docker compose up -d clickhouse prometheus grafana`
-2. Add database and app: `docker compose up -d postgres postgres-exporter app`
-3. Add collectors: `docker compose up -d otel-collector alloy-app alloy-db`
-4. Check status: `docker compose ps`
+## Start
 
-Or start everything at once with `docker compose up --build -d`.
+Requires Docker Desktop with Compose. About 8 GB RAM is a practical minimum for this stack.
+
+```sh
+docker compose up --build -d
+docker compose ps
+```
 
 ## Endpoints
 
-- App: http://localhost:8000/health
-- Prometheus: http://localhost:9090
-- Grafana: http://localhost:3000 (admin / admin)
-- ClickHouse HTTP: http://localhost:8123 (user `lab`, password `lab`)
-- Alloy app UI: http://localhost:12345
-- Alloy DB UI: http://localhost:12346
+| Service | URL |
+| --- | --- |
+| app-a … app-e | http://localhost:8001 through http://localhost:8005 |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 (`admin` / `admin`) |
+| ClickHouse HTTP | http://localhost:8123 (user `lab`, password `lab`) |
+| Alloy UI | http://localhost:12345 |
+| cAdvisor | http://localhost:8080 |
 
 ## Generate telemetry
 
 ```sh
-curl http://localhost:8000/hello/Ada
-curl http://localhost:8000/simulate-error
-curl http://localhost:8000/db-activity
+curl http://localhost:8001/hello/Ada
+curl http://localhost:8002/hello/Grace
+curl http://localhost:8003/simulate-error
+curl http://localhost:8004/db-activity
+curl http://localhost:8005/health
 ```
 
-Query Prometheus for `lab_requests_total`, `rate(lab_requests_total[1m])`, and `pg_up`. In Grafana Explore, select ClickHouse and query the `otel_logs` and `otel_traces` tables. The app emits OTLP traces and Prometheus-format request metrics; the exporter exposes PostgreSQL metrics. ClickHouse log ingestion needs an OTLP log producer to be enabled; app stdout is currently visible through Docker logs (`docker compose logs app`).
+Each app exposes the same routes: `/health`, `/hello/{name}`, `/simulate-error`, `/db-activity`, and `/metrics`.
+
+In Prometheus, query `lab_requests_total`, `rate(lab_requests_total[1m])`, `pg_up`, and `container_memory_usage_bytes`. In Grafana Explore, select ClickHouse and query `otel_logs` and `otel_traces`. Filter traces and logs by `service.name` (`app-a` through `app-e`).
 
 ## Stop and reset
 
-`docker compose down` stops services while retaining named data volumes. `docker compose down -v` removes lab data. Credentials are intentionally simple for local learning only.
+`docker compose down` stops services and keeps named volumes. `docker compose down -v` removes lab data. Credentials are for local learning only. cAdvisor mounts the Docker socket so Alloy can collect container metrics.

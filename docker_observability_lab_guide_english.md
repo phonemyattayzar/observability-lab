@@ -16,7 +16,8 @@ The lab uses:
     to ClickHouse.
 -   **ClickHouse** to store log and trace data for analytics.
 -   **Grafana** to visualize data from Prometheus and ClickHouse.
--   **An application container** to generate application telemetry.
+-   **Five application containers** to generate application telemetry.
+-   **cAdvisor** to expose per-container resource metrics.
 -   **PostgreSQL** to act as the database being monitored.
 
 > This is a learning architecture. Exact Alloy components and ClickHouse
@@ -27,82 +28,66 @@ The lab uses:
 ## 2. High-Level Architecture
 
 ``` text
-                   Application Container
-                           |
-                    App telemetry
-                           |
-                       Alloy
-                      /     \
-             Metrics       OTLP logs/traces
-                |                 |
-                v                 v
-           Prometheus       OTEL Collector
-                                  |
-                                  v
-                              ClickHouse
-
-                    PostgreSQL Container
-                           |
-                    DB telemetry/logs
-                           |
-                       Alloy
-                      /     \
-             Metrics       OTLP logs/traces
-                |                 |
-                v                 v
-           Prometheus       OTEL Collector
-                                  |
-                                  v
-                              ClickHouse
-
-                  Grafana Dashboard
-                    /           \
-                   v             v
-              Prometheus     ClickHouse
+ app-a   app-b   app-c   app-d   app-e
+    \       \      |      /       /
+     +-------------+-------------+
+                   |
+                   v
+              Alloy Agent  <---- cAdvisor
+                   |        <---- postgres-exporter
+          +--------+--------+
+          |                 |
+          v                 v
+     Prometheus      OTel Collector
+          |                 |
+          |                 v
+          |            ClickHouse
+          v
+       Grafana
 ```
 
 The intended data paths are:
 
-1.  Alloy collects metrics from the application and database
-    environment.
-2.  Alloy forwards metrics to Prometheus, typically through a scrape
-    endpoint or a remote-write path, depending on the configuration.
-3.  Alloy forwards logs and traces using OTLP to the OpenTelemetry
+1.  Each application exposes Prometheus metrics and exports OTLP logs
+    and traces to Alloy.
+2.  cAdvisor and postgres-exporter expose metrics that Alloy scrapes.
+3.  Alloy remote-writes metrics to Prometheus.
+4.  Alloy forwards logs and traces using OTLP to the OpenTelemetry
     Collector Contrib.
-4.  The Collector exports supported telemetry to ClickHouse.
-5.  Grafana queries Prometheus and ClickHouse as configured data
-    sources.
+5.  The Collector exports logs and traces to ClickHouse.
+6.  Grafana queries Prometheus and ClickHouse.
 
 ## 3. Container Responsibilities
 
   -----------------------------------------------------------------------
   Container                           Responsibility
   ----------------------------------- -----------------------------------
-  `app`                               Runs a sample application and
-                                      generates telemetry
+  `app-a` … `app-e`                  Five sample applications. Each
+                                      generates metrics, logs, and traces
 
   `postgres`                          Provides a database workload for
                                       monitoring
 
-  `alloy-app`                         Collects telemetry related to the
-                                      application
+  `postgres-exporter`                 Exposes PostgreSQL metrics for Alloy
 
-  `alloy-db`                          Collects database-host or
-                                      database-related telemetry
+  `cadvisor`                          Exposes per-container resource
+                                      metrics for Alloy
 
-  `prometheus`                        Stores and queries metrics
+  `alloy`                             Receives every signal first, then
+                                      forwards metrics, logs, and traces
 
-  `otel-collector`                    Receives OTLP telemetry and exports
-                                      it to ClickHouse
+  `prometheus`                        Stores metrics written by Alloy
 
-  `clickhouse`                        Stores telemetry for analytical
-                                      queries
+  `otel-collector`                    Receives OTLP telemetry from Alloy
+                                      and exports it to ClickHouse
+
+  `clickhouse`                        Stores logs and traces
 
   `grafana`                           Provides dashboards and
                                       visualization
   -----------------------------------------------------------------------
 
-This design uses **8 containers**.
+This design uses **13 containers**.
 
 ## 4. Suggested Project Structure
 
@@ -112,8 +97,7 @@ observability-lab/
 ├── prometheus/
 │   └── prometheus.yml
 ├── alloy/
-│   ├── app.alloy
-│   └── db.alloy
+│   └── config.alloy
 ├── otel-collector/
 │   └── config.yaml
 ├── clickhouse/
@@ -127,10 +111,10 @@ observability-lab/
 -   `docker-compose.yml`: defines the services, networks, volumes,
     ports, and dependencies.
 -   `prometheus/prometheus.yml`: configures Prometheus scrape targets.
--   `alloy/app.alloy`: configures telemetry collection for the
-    application.
--   `alloy/db.alloy`: configures telemetry collection for the database
-    environment.
+-   `alloy/config.alloy`: configures the single Alloy agent. It scrapes
+    the five apps, cAdvisor, and postgres-exporter, remote-writes
+    metrics to Prometheus, and forwards OTLP logs and traces to the
+    Collector.
 -   `otel-collector/config.yaml`: configures OTLP receivers, processors,
     and ClickHouse exporters.
 -   `clickhouse/config/`: optional ClickHouse initialization or server
@@ -166,8 +150,8 @@ observability components.
 
 ### Stage 3 --- Add Grafana Alloy
 
-Run an Alloy instance for the application environment and another for
-the database environment.
+Run one Alloy agent in front of the applications, cAdvisor, and the
+database exporter.
 
 Configure Alloy to collect the telemetry you need. For example:
 

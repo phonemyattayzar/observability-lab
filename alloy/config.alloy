@@ -1,21 +1,53 @@
-﻿discovery.docker "local" {
-  host = "unix:///var/run/docker.sock"
-}
-discovery.relabel "containers" {
-  targets = discovery.docker.local.targets
-  rule {
-    source_labels = ["__meta_docker_container_name"]
-    regex = "/(.*)"
-    target_label = "container"
+﻿// Single agent: every app signal and cAdvisor metric enters here first.
+// Metrics are remote-written to Prometheus. Logs and traces are forwarded
+// with OTLP to the OpenTelemetry Collector.
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
   }
 }
-loki.source.docker "containers" {
-  host = "unix:///var/run/docker.sock"
-  targets = discovery.relabel.containers.output
-  forward_to = [loki.write.local.receiver]
+
+prometheus.scrape "apps" {
+  targets = [
+    { __address__ = "app-a:8000", app = "app-a" },
+    { __address__ = "app-b:8000", app = "app-b" },
+    { __address__ = "app-c:8000", app = "app-c" },
+    { __address__ = "app-d:8000", app = "app-d" },
+    { __address__ = "app-e:8000", app = "app-e" },
+  ]
+  forward_to = [prometheus.remote_write.local.receiver]
 }
-loki.write "local" {
-  endpoint {
-    url = "http://loki:3100/loki/api/v1/push"
+
+prometheus.scrape "cadvisor" {
+  targets         = [{ __address__ = "cadvisor:8080" }]
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.scrape "postgres" {
+  targets    = [{ __address__ = "postgres-exporter:9187" }]
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+otelcol.receiver.otlp "apps" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    traces = [otelcol.exporter.otlp.collector.input]
+    logs   = [otelcol.exporter.otlp.collector.input]
+  }
+}
+
+otelcol.exporter.otlp "collector" {
+  client {
+    endpoint = "otel-collector:4317"
+    tls {
+      insecure = true
+    }
   }
 }
