@@ -102,14 +102,18 @@ services:
     ports: ["8005:8000"]
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    image: ghcr.io/google/cadvisor:v0.62.0
+    cgroup: host
     command:
       - "--docker_only=true"
       - "--housekeeping_interval=15s"
       - "--store_container_labels=false"
     ports: ["8080:8080"]
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
 
   alloy:
     image: grafana/alloy:v1.5.1
