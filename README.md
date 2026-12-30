@@ -1,6 +1,6 @@
-﻿# Docker Observability Lab
+# Docker Observability Lab
 
-Five sample applications send metrics, logs, and traces to one Grafana Alloy agent. Alloy remote-writes metrics to Prometheus and forwards OTLP logs and traces to the OpenTelemetry Collector, which stores them in ClickHouse. cAdvisor container metrics and PostgreSQL exporter metrics take the same Alloy path into Prometheus. Grafana reads Prometheus and ClickHouse.
+Five sample applications expose Prometheus metrics and send traces to Grafana Alloy. Alloy remote-writes metrics to Prometheus and forwards traces to the OpenTelemetry Collector. The same Alloy agent discovers and collects stdout/stderr from the eight labeled application containers across both Compose projects, converts those logs to OTLP, and forwards them to the Collector. ClickHouse and Grafana remain the storage and query path.
 
 ```text
  app-a   app-b   app-c   app-d   app-e
@@ -27,8 +27,10 @@ Five sample applications send metrics, logs, and traces to one Grafana Alloy age
 | Custom metrics | App `/metrics` → Alloy scrape → Prometheus remote write |
 | Container metrics | cAdvisor → Alloy scrape → Prometheus remote write |
 | Database metrics | postgres-exporter → Alloy scrape → Prometheus remote write |
-| Logs | App OTLP → Alloy → OTel Collector → ClickHouse `otel_logs` |
+| Logs | Docker stdout/stderr → Alloy Docker discovery → OTel Collector → ClickHouse `otel_logs` |
 | Traces | App OTLP → Alloy → OTel Collector → ClickHouse `otel_traces` |
+
+Application log collection selects only Compose services `observability-lab/app-a` through `app-e` and `rbmq-lab/producer`, `consumer`, and `ui`. Docker networks stay separate. RabbitMQ, PostgreSQL, Grafana, Prometheus, ClickHouse, Collector, cAdvisor, and postgres-exporter logs are excluded.
 
 ## Start
 

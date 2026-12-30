@@ -1,6 +1,5 @@
-﻿// Single agent: every app signal and cAdvisor metric enters here first.
-// Metrics are remote-written to Prometheus. Logs and traces are forwarded
-// with OTLP to the OpenTelemetry Collector.
+// Alloy scrapes app metrics, receives OTLP traces, and collects stdout/stderr
+// from the eight application services through Docker Compose metadata.
 
 prometheus.remote_write "local" {
   endpoint {
@@ -39,10 +38,82 @@ otelcol.receiver.otlp "apps" {
   }
   output {
     traces = [otelcol.exporter.otlp.collector.input]
-    logs   = [otelcol.exporter.otlp.collector.input]
   }
 }
 
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "application_logs" {
+  targets = discovery.docker.containers.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project", "__meta_docker_container_label_com_docker_compose_service"]
+    separator     = "/"
+    action        = "keep"
+    regex         = "observability-lab/app-[a-e]|rbmq-lab/(producer|consumer|ui)"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service_name"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project", "__meta_docker_container_label_com_docker_compose_service"]
+    separator     = "/"
+    target_label  = "service_name"
+    regex         = "rbmq-lab/(.*)"
+    replacement   = "rbmq-$1"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    target_label  = "container_name"
+    regex         = "/(.*)"
+    replacement   = "$1"
+  }
+}
+
+loki.source.docker "applications" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.application_logs.output
+  forward_to = [otelcol.receiver.loki.docker_logs.receiver]
+}
+
+otelcol.receiver.loki "docker_logs" {
+  output {
+    logs = [otelcol.processor.groupbyattrs.docker_logs.input]
+  }
+}
+
+otelcol.processor.groupbyattrs "docker_logs" {
+  keys = ["service_name", "container_name"]
+  output {
+    logs = [otelcol.processor.transform.docker_logs.input]
+  }
+}
+
+otelcol.processor.transform "docker_logs" {
+  error_mode = "ignore"
+  log_statements {
+    context = "resource"
+    statements = [
+      "set(attributes[\"service.name\"], attributes[\"service_name\"])",
+      "set(attributes[\"container.name\"], attributes[\"container_name\"])",
+      "delete_key(attributes, \"service_name\")",
+      "delete_key(attributes, \"container_name\")",
+    ]
+  }
+  log_statements {
+    context = "log"
+    statements = [
+      "set(severity_text, \"ERROR\") where IsMatch(body, \" ERROR \")",
+      "set(severity_text, \"WARNING\") where IsMatch(body, \" WARNING \")",
+      "set(severity_text, \"INFO\") where IsMatch(body, \" INFO \")",
+    ]
+  }
+  output {
+    logs = [otelcol.exporter.otlp.collector.input]
+  }
+}
 otelcol.exporter.otlp "collector" {
   client {
     endpoint = "otel-collector:4317"
